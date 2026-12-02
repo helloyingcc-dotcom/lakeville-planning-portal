@@ -499,7 +499,7 @@ async function notifyAllPost(request, env, user) {
   if (!user.isOwner) return json({ error: 'Only DBY can send this.' }, 403);
   let p = {}; try { p = await readJson(request, 8000); } catch {}
   const clean = (v, n) => typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : '';
-  const intro = clean(p.intro, 3000), outro = clean(p.outro, 2000), subj = clean(p.subject, 150);
+  const greet = clean(p.greeting, 80), intro = clean(p.intro, 3000), outro = clean(p.outro, 2000), subj = clean(p.subject, 150);
   const paras = t => t.split(/\n\s*\n/).map(x => `<p>${esc(x).replace(/\n/g, '<br>')}</p>`).join('');
   const decs = (await env.DB.prepare('SELECT * FROM decisions').all()).results;
   const logs = (await env.DB.prepare('SELECT * FROM decision_log ORDER BY created_at').all()).results;
@@ -521,8 +521,8 @@ async function notifyAllPost(request, env, user) {
     if (p.send && to && env.RESEND_API_KEY) {
       const lead = intro ? 'Here’s what’s waiting for you:' : 'These are ready for your response on the Lakeville planning portal:';
       await sendEmail(env, { to, replyTo: ownerEmails(env)[0], subject: subj || `${items.length === 1 ? '1 item is' : items.length + ' items are'} ready for your response`,
-        html: emailShell(`<p>Hi ${esc(first)},</p>${intro ? paras(intro) : ''}<p>${lead}</p>`, items.map(i => `<a href="${esc(i.link)}" style="color:#4f46e5;font-weight:600">${esc(i.label)}</a>${i.page ? ' <span style="color:#6b7280">(' + esc(i.page) + ')</span>' : ''}<br><span style="color:#6b7280;font-size:13px">${esc(i.bits)}</span>`), 'Open the planning portal', base + '/', '— Ying, DBY', outro ? paras(outro) : ''),
-        text: `Hi ${first},\n\n${intro ? intro + '\n\n' : ''}${lead}\n\n${items.map(i => `- ${i.label}: ${i.bits}\n  ${i.link}`).join('\n')}\n\n${outro ? outro + '\n\n' : ''}— Ying, DBY` });
+        html: emailShell(`<p>${greet ? esc(greet) : 'Hi ' + esc(first) + ','}</p>${intro ? paras(intro) : ''}<p>${lead}</p>`, items.map(i => `<a href="${esc(i.link)}" style="color:#4f46e5;font-weight:600">${esc(i.label)}</a>${i.page ? ' <span style="color:#6b7280">(' + esc(i.page) + ')</span>' : ''}<br><span style="color:#6b7280;font-size:13px">${esc(i.bits)}</span>`), 'Open the planning portal', base + '/', '— Ying, DBY', outro ? paras(outro) : ''),
+        text: `${greet || 'Hi ' + first + ','}\n\n${intro ? intro + '\n\n' : ''}${lead}\n\n${items.map(i => `- ${i.label}: ${i.bits}\n  ${i.link}`).join('\n')}\n\n${outro ? outro + '\n\n' : ''}— Ying, DBY` });
       for (const t of Object.keys(targets)) await env.DB.prepare('INSERT INTO notify_sent (id,target,to_name,to_email,sent_by,sent_at) VALUES (?,?,?,?,?,?)').bind(crypto.randomUUID(), t, name, to, user.email, nowIso()).run();
     }
   }
