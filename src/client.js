@@ -1208,10 +1208,15 @@ function startProgress() {
 function notifyAllBox() {
   const st = D.all || {};
   const run = async send => { D.all = { ...st, busy: true }; renderDecisionsSafe();
-    try { const r = await api('/api/notify-all', jsonOpts('POST', { send })); D.all = { people: r.people, sent: r.sent }; } catch (e) { D.all = { error: errMsg(e, 'Could not prepare the emails.') }; }
+    const msg = { subject: $('na-subj')?.value || '', intro: $('na-intro')?.value || '', outro: $('na-outro')?.value || '' };
+    try { const r = await api('/api/notify-all', jsonOpts('POST', { send, ...msg })); D.all = { people: r.people, sent: r.sent, msg }; } catch (e) { D.all = { error: errMsg(e, 'Could not prepare the emails.') }; }
     renderDecisionsSafe(); };
   return h('div', { class: 'notify-box' },
     h('div', { class: 'notify-head' }, h('strong', null, '📣 Email everyone their updates'), h('small', { class: 'muted' }, 'One email per person, listing everything waiting for them, with links.')),
+    st.people && !st.sent ? h('details', { class: 'notify-msg', open: !!(st.msg?.intro || st.msg?.outro || st.msg?.subject) }, h('summary', null, 'Add a personal message (optional)'),
+      h('label', null, 'Subject', h('input', { id: 'na-subj', value: st.msg?.subject || '', oninput: e => { (st.msg ||= {}).subject = e.target.value; }, placeholder: 'N items are ready for your response' })),
+      h('label', null, 'Message before the list', h('textarea', { id: 'na-intro', rows: 5, oninput: e => { (st.msg ||= {}).intro = e.target.value; } }, st.msg?.intro || '')),
+      h('label', null, 'Message after the list', h('textarea', { id: 'na-outro', rows: 3, oninput: e => { (st.msg ||= {}).outro = e.target.value; } }, st.msg?.outro || ''))) : null,
     st.people ? h('ul', { class: 'notify-list' }, st.people.map(p => h('li', null, h('b', null, p.name), p.to ? '' : ' (no email on file)', h('ul', null, p.items.map(i => h('li', null, i)))))) : null,
     st.people && !st.people.length ? h('p', { class: 'muted' }, 'Nothing is waiting for Lakeville right now.') : null,
     st.sent ? h('p', { class: 'notify-sent' }, '✓ Sent') : h('div', { class: 'dactions' },

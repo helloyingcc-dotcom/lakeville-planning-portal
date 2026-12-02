@@ -443,7 +443,7 @@ async function sendEmail(env, { to, subject, html, text, replyTo }) {
   if (!r.ok) { const body = await r.text().catch(() => ''); console.error('resend', r.status, body); throw new Error('Email service said ' + r.status + ': ' + clip(body, 200)); }
   return r.json().catch(() => ({}));
 }
-const emailShell = (intro, items, button, link, foot) => `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:#1f2430;max-width:560px">${intro}${items.length ? '<ul style="padding-left:20px">' + items.map(i => '<li style="margin:4px 0">' + i + '</li>').join('') + '</ul>' : ''}<p style="margin:22px 0"><a href="${esc(link)}" style="background:#4f46e5;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;display:inline-block;font-weight:600">${esc(button)}</a></p><p style="color:#6b7280;font-size:13px">${foot}</p></div>`;
+const emailShell = (intro, items, button, link, foot, after = '') => `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:#1f2430;max-width:560px">${intro}${items.length ? '<ul style="padding-left:20px">' + items.map(i => '<li style="margin:4px 0">' + i + '</li>').join('') + '</ul>' : ''}${after}<p style="margin:22px 0"><a href="${esc(link)}" style="background:#4f46e5;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;display:inline-block;font-weight:600">${esc(button)}</a></p><p style="color:#6b7280;font-size:13px">${foot}</p></div>`;
 // cron: send one grouped alert once Lakeville has been quiet for 90 seconds
 async function flushOwnerAlerts(env) {
   if (!env.RESEND_API_KEY || !ownerEmails(env).length) return { sent: 0 };
@@ -497,7 +497,10 @@ async function notifyPost(request, env, user) {
 // Owner: one email per Lakeville person listing everything waiting for them (DBY replied to them, or DBY's rows/questions on their answers still open)
 async function notifyAllPost(request, env, user) {
   if (!user.isOwner) return json({ error: 'Only DBY can send this.' }, 403);
-  let p = {}; try { p = await readJson(request, 1000); } catch {}
+  let p = {}; try { p = await readJson(request, 8000); } catch {}
+  const clean = (v, n) => typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : '';
+  const intro = clean(p.intro, 3000), outro = clean(p.outro, 2000), subj = clean(p.subject, 150);
+  const paras = t => t.split(/\n\s*\n/).map(x => `<p>${esc(x).replace(/\n/g, '<br>')}</p>`).join('');
   const decs = (await env.DB.prepare('SELECT * FROM decisions').all()).results;
   const logs = (await env.DB.prepare('SELECT * FROM decision_log ORDER BY created_at').all()).results;
   const by = {}; for (const l of logs) (by[l.decision_id] ||= []).push(l);
@@ -516,9 +519,10 @@ async function notifyAllPost(request, env, user) {
       return { label: label.replace(/^Event \d+ · /, ''), page, bits, link: base + '/#q=' + encodeURIComponent(t) + '&v=resp' }; });
     out.push({ name, to, items: items.map(i => i.label + ' — ' + i.bits) });
     if (p.send && to && env.RESEND_API_KEY) {
-      await sendEmail(env, { to, replyTo: ownerEmails(env)[0], subject: `${items.length === 1 ? '1 item is' : items.length + ' items are'} ready for your response`,
-        html: emailShell(`<p>Hi ${esc(first)},</p><p>These are ready for your response on the Lakeville planning portal:</p>`, items.map(i => `<a href="${esc(i.link)}" style="color:#4f46e5;font-weight:600">${esc(i.label)}</a>${i.page ? ' <span style="color:#6b7280">(' + esc(i.page) + ')</span>' : ''}<br><span style="color:#6b7280;font-size:13px">${esc(i.bits)}</span>`), 'Open the planning portal', base + '/', '— Ying, DBY'),
-        text: `Hi ${first},\n\nThese are ready for your response on the Lakeville planning portal:\n\n${items.map(i => `- ${i.label}: ${i.bits}\n  ${i.link}`).join('\n')}\n\n— Ying, DBY` });
+      const lead = intro ? 'Here’s what’s waiting for you:' : 'These are ready for your response on the Lakeville planning portal:';
+      await sendEmail(env, { to, replyTo: ownerEmails(env)[0], subject: subj || `${items.length === 1 ? '1 item is' : items.length + ' items are'} ready for your response`,
+        html: emailShell(`<p>Hi ${esc(first)},</p>${intro ? paras(intro) : ''}<p>${lead}</p>`, items.map(i => `<a href="${esc(i.link)}" style="color:#4f46e5;font-weight:600">${esc(i.label)}</a>${i.page ? ' <span style="color:#6b7280">(' + esc(i.page) + ')</span>' : ''}<br><span style="color:#6b7280;font-size:13px">${esc(i.bits)}</span>`), 'Open the planning portal', base + '/', '— Ying, DBY', outro ? paras(outro) : ''),
+        text: `Hi ${first},\n\n${intro ? intro + '\n\n' : ''}${lead}\n\n${items.map(i => `- ${i.label}: ${i.bits}\n  ${i.link}`).join('\n')}\n\n${outro ? outro + '\n\n' : ''}— Ying, DBY` });
       for (const t of Object.keys(targets)) await env.DB.prepare('INSERT INTO notify_sent (id,target,to_name,to_email,sent_by,sent_at) VALUES (?,?,?,?,?,?)').bind(crypto.randomUUID(), t, name, to, user.email, nowIso()).run();
     }
   }

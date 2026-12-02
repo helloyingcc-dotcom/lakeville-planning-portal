@@ -54,4 +54,10 @@ const pj = pr.j.people.find(x => x.email === 'jessie.smith@example.com');
 ok(pj && pj.lastEmailed && pj.lastSeen, 'presence shows Jessie last seen + last emailed ' + JSON.stringify(pj));
 ok(!pr.j.people.some(x => x.email === 'ying@example.com'), 'owner not listed');
 ok((await call('jessie', '/api/presence')).s === 403, 'Lakeville cannot see presence');
+// notify-all with a personal message
+{ const before = (await mail()).length;
+  const r = await call('ying', '/api/notify-all', J('POST', { send: true, subject: 'Pilot: answers by Dec 15', intro: 'Line one.\n\nThis is a design preview only.', outro: 'Thanks <b>so</b> much' }));
+  const m2 = (await mail()).slice(before);
+  ok(r.j?.ok && m2.length >= 1 && m2[0].subject === 'Pilot: answers by Dec 15', 'custom subject ' + JSON.stringify(m2.map(x => x.subject)));
+  ok(m2[0] && m2[0].html.includes('<p>This is a design preview only.</p>') && m2[0].html.includes('Thanks &lt;b&gt;so&lt;/b&gt; much') && m2[0].text.includes('Here’s what’s waiting for you:'), 'intro/outro escaped and placed'); }
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
