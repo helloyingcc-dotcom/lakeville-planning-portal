@@ -48,6 +48,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS scope_flags (id TEXT PRIMARY KEY NOT NULL, target TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, section TEXT, field_key TEXT, label TEXT NOT NULL, excerpt TEXT NOT NULL, note TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL, answer TEXT DEFAULT '' NOT NULL, answer_note TEXT, answered_by TEXT, answered_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS notify_queue (id TEXT PRIMARY KEY NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL, link TEXT NOT NULL, created_at TEXT NOT NULL, sent_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS notify_sent (id TEXT PRIMARY KEY NOT NULL, target TEXT NOT NULL, to_name TEXT NOT NULL, to_email TEXT NOT NULL, sent_by TEXT NOT NULL, sent_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS roles_matrix (id TEXT PRIMARY KEY NOT NULL, data TEXT NOT NULL, version INTEGER NOT NULL, updated_by TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   `INSERT OR IGNORE INTO team_topics (name,created_by,created_at) VALUES ('General','system','2026-11-11T00:00:00Z'),('Family Game Night','system','2026-11-11T00:00:01Z'),('Sweetheart Dance','system','2026-11-11T00:00:02Z'),('Car Show','system','2026-11-11T00:00:03Z'),('Literacy Night','system','2026-11-11T00:00:04Z')`,
 ];
 let schemaReady = null;
@@ -757,6 +758,99 @@ async function presenceGet(env, user) {
   return json({ people });
 }
 
+
+/* ---------------- roles & permissions worksheet (Lakeville fills in, DBY suggests) ---------------- */
+const PERM_VALUES = ['All', 'Own event only', 'View only', 'No'];
+const PERM_AREAS = ['Families & sign-ups', 'Money', 'Events', 'People & roles', 'Other'];
+function rolesDefault() {
+  const roles = [
+    ['Co-President', 'EB link', 'Full Admin: every event, family, payment, report and person.'],
+    ['Vice Co-President', 'EB link', 'Like Co-President, without giving Admin.'],
+    ['Treasurer', 'EB link', 'Money: verifies payments and bank details, refunds, all money reports.'],
+    ['Secretary', 'EB link', 'Records and reports; no money handling beyond the door.'],
+    ['Communications', 'EB link', 'Emails to families; school-approved announcements.'],
+    ['EB member', 'EB link', 'General board member: cash/check at the door, check-in, reports.'],
+    ['Event Chair', 'EB link', 'Fully runs their own event(s).'],
+    ['Event Co-Chair', 'EB link', 'Same as Chair for their event(s).'],
+    ['Volunteer', 'Volunteer link', 'Check-in only. No money handling.']].map(([title, link, desc], i) => ({ id: 'r' + (i + 1), title, use: 'Yes', link, desc, notes: '', added: false }));
+  const A = 'All', O = 'Own event only', V = 'View only', N = 'No';
+  const perms = [
+    ['Families & sign-ups', 'See family & student details (names, parent contacts)', [A, A, A, A, A, A, O, O, O]],
+    ['Families & sign-ups', 'Add or edit families, including walk-ins', [A, A, A, A, A, A, O, O, N]],
+    ['Families & sign-ups', 'Check families in at the door', [A, A, A, A, A, A, O, O, O]],
+    ['Families & sign-ups', 'See add-ons (e.g. pizza) and print the add-ons list', [A, A, A, A, A, A, O, O, O]],
+    ['Money', 'Take cash or check at the door', [A, A, A, A, A, A, O, O, N]],
+    ['Money', 'Mark a family as paid', [A, A, A, A, A, A, O, O, N]],
+    ['Money', 'Verify payments & bank details', [N, N, A, N, N, N, N, N, N]],
+    ['Money', 'Issue or record refunds', [V, V, A, N, N, N, O, O, N]],
+    ['Money', 'See money totals & financial reports', [A, A, A, V, V, V, O, O, N]],
+    ['Events', 'Create & edit events and sign-up pages', [A, A, V, V, V, V, O, O, N]],
+    ['Events', 'Email families signed up for an event', [A, A, N, N, A, N, O, O, N]],
+    ['Events', 'See reports & export to Excel', [A, A, A, A, V, V, O, O, N]],
+    ['People & roles', 'Give someone a role, or change it', [A, A, N, N, N, N, O, O, N]],
+    ['People & roles', 'Give someone Admin', [A, N, N, N, N, N, O, O, N]],
+    ['People & roles', 'Remove someone from the app', [A, A, N, N, N, N, O, O, N]]];
+  const cells = {};
+  const P = perms.map(([area, label, vals], i) => { const id = 'p' + (i + 1); vals.forEach((v, j) => { cells[id + '|r' + (j + 1)] = v; }); return { id, area, label, keep: 'Yes', notes: '', added: false }; });
+  return { roles, perms: P, cells, next: { r: roles.length + 1, p: P.length + 1 } };
+}
+async function rolesLoad(env) {
+  const row = await env.DB.prepare('SELECT * FROM roles_matrix WHERE id=?').bind('main').first();
+  if (row) return { data: JSON.parse(row.data), version: row.version, updated_by: row.updated_by, updated_at: row.updated_at };
+  return { data: rolesDefault(), version: 0, updated_by: null, updated_at: null };
+}
+async function rolesGet(env) { return json(await rolesLoad(env)); }
+const rtext = (v, n) => typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').slice(0, n) : null;
+function rolesApply(d, op) {
+  const role = id => d.roles.find(r => r.id === id), perm = id => d.perms.find(p => p.id === id);
+  switch (op.op) {
+    case 'cell': { if (!perm(op.perm) || !role(op.role) || !(op.value === '' || PERM_VALUES.includes(op.value))) return 'Choose All, Own event only, View only or No.';
+      if (op.value) d.cells[op.perm + '|' + op.role] = op.value; else delete d.cells[op.perm + '|' + op.role]; return null; }
+    case 'role': { const r = role(op.id); if (!r) return 'That role no longer exists.';
+      for (const k of ['title', 'desc', 'notes']) if (op[k] != null) { const t = rtext(op[k], k === 'title' ? 60 : 500); if (t == null) return 'Invalid text.'; if (k === 'title' && !t.trim()) return 'A role needs a title.'; r[k] = t; }
+      if (op.use != null) { if (!['Yes', 'No'].includes(op.use)) return 'Invalid choice.'; r.use = op.use; }
+      if (op.link != null) { if (!['EB link', 'Volunteer link'].includes(op.link)) return 'Invalid choice.'; r.link = op.link; }
+      return null; }
+    case 'perm': { const p = perm(op.id); if (!p) return 'That permission no longer exists.';
+      if (op.label != null) { const t = rtext(op.label, 160); if (!t || !t.trim()) return 'A permission needs a description.'; p.label = t; }
+      if (op.notes != null) { const t = rtext(op.notes, 500); if (t == null) return 'Invalid text.'; p.notes = t; }
+      if (op.keep != null) { if (!['Yes', 'No'].includes(op.keep)) return 'Invalid choice.'; p.keep = op.keep; }
+      if (op.area != null) { if (!PERM_AREAS.includes(op.area)) return 'Invalid area.'; p.area = op.area; }
+      return null; }
+    case 'addRole': { if (d.roles.length >= 20) return 'That’s the most roles this sheet can hold (20).'; const t = rtext(op.title, 60); if (!t || !t.trim()) return 'Give the new role a title.';
+      d.roles.push({ id: 'r' + d.next.r++, title: t.trim(), use: 'Yes', link: op.link === 'Volunteer link' ? 'Volunteer link' : 'EB link', desc: '', notes: '', added: true }); return null; }
+    case 'addPerm': { if (d.perms.length >= 60) return 'That’s the most permissions this sheet can hold (60).'; const t = rtext(op.label, 160); if (!t || !t.trim()) return 'Describe the new permission.';
+      d.perms.push({ id: 'p' + d.next.p++, area: PERM_AREAS.includes(op.area) ? op.area : 'Other', label: t.trim(), keep: 'Yes', notes: '', added: true }); return null; }
+    case 'delRole': { const r = role(op.id); if (!r) return null; if (!r.added) return 'Built-in roles can’t be deleted. Set “Use this role?” to No instead.';
+      d.roles = d.roles.filter(x => x.id !== op.id); for (const k of Object.keys(d.cells)) if (k.endsWith('|' + op.id)) delete d.cells[k]; return null; }
+    case 'delPerm': { const p = perm(op.id); if (!p) return null; if (!p.added) return 'Built-in permissions can’t be deleted. Set “Keep?” to No instead.';
+      d.perms = d.perms.filter(x => x.id !== op.id); for (const k of Object.keys(d.cells)) if (k.startsWith(op.id + '|')) delete d.cells[k]; return null; }
+    default: return 'Unknown change.';
+  }
+}
+function rolesDescribe(d, op) {
+  const r = id => d.roles.find(x => x.id === id)?.title || 'a role', p = id => d.perms.find(x => x.id === id)?.label || 'a permission';
+  return op.op === 'cell' ? `set “${p(op.perm)}” for ${r(op.role)} to ${op.value || 'blank'}` : op.op === 'addRole' ? `added the role “${op.title}”` : op.op === 'addPerm' ? `added the permission “${op.label}”`
+    : op.op === 'role' ? `updated the role ${r(op.id)}` : op.op === 'perm' ? `updated “${p(op.id)}”` : op.op === 'delRole' ? 'removed a role' : 'removed a permission';
+}
+async function rolesPost(request, env, user) {
+  let p; try { p = await readJson(request, 4000); } catch { return json({ error: 'Invalid change.' }, 400); }
+  if (!p || typeof p.op !== 'string') return json({ error: 'Invalid change.' }, 400);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const cur = await rolesLoad(env), before = JSON.parse(JSON.stringify(cur.data));
+    const err = rolesApply(cur.data, p); if (err) return json({ error: err }, 400);
+    const now = nowIso(), data = JSON.stringify(cur.data);
+    const res = cur.version === 0
+      ? await env.DB.prepare('INSERT OR IGNORE INTO roles_matrix (id,data,version,updated_by,updated_at) VALUES (?,?,1,?,?)').bind('main', data, user.displayName, now).run()
+      : await env.DB.prepare('UPDATE roles_matrix SET data=?, version=version+1, updated_by=?, updated_at=? WHERE id=? AND version=?').bind(data, user.displayName, now, 'main', cur.version).run();
+    if (res.meta?.changes) {
+      await queueOwner(env, user, rolesDescribe(before, p) + ' on Roles & permissions', '/#tab=roles');
+      return json({ ok: true, data: cur.data, version: cur.version + 1, updated_by: user.displayName, updated_at: now });
+    }
+  }
+  return json({ error: 'Someone else is editing at the same moment. Please try again.' }, 409);
+}
+
 /* ---------------- router ---------------- */
 async function handle(request, env) {
   const url = new URL(request.url), path = url.pathname, method = request.method;
@@ -779,6 +873,7 @@ async function handle(request, env) {
     if (path === '/' && method === 'GET') return page(HTML);
     if (path === '/app-preview.html' && method === 'GET') return user.isOwner && !url.searchParams.has('clean') ? page(PREVIEW_HTML) : url.searchParams.get('screen') ? page(PREVIEW_CLEAN_HTML) : json({ error: 'Not found.' }, 404);
     if (path === '/api/presence' && method === 'GET') return await presenceGet(env, user);
+    if (path === '/api/roles') { if (method === 'GET') return await rolesGet(env); if (method === 'POST') return await rolesPost(request, env, user); }
     if (path === '/api/me') {
       if (method === 'GET') return json({ email: user.email, name: user.displayName, named: user.named, isOwner: user.isOwner, attachments: !!env.BUCKET, version: VERSION });
       if (method === 'PUT') return mePut(request, env, user);

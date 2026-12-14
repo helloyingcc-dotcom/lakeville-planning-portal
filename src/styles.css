@@ -329,3 +329,26 @@ h1,.welcome h2,.tier-head h2{color:var(--lv-navy)}
 #decisions #presence{margin:14px 0 4px}
 
 .notify-msg{margin:10px 0}.notify-msg label{display:grid;gap:4px;margin-top:8px;font-size:.85rem}.notify-msg input,.notify-msg textarea{font:inherit;padding:6px 8px;border:1px solid #dde3d6;border-radius:8px}
+.rm-intro p{margin:0 0 10px}
+.rm-legend{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px}.rm-legend span{padding:3px 9px;border-radius:999px;font-size:.8rem}
+.pv-all{background:#cdebd5}.pv-own{background:#d8e8f6}.pv-view{background:#ede3f7}.pv-no{background:#f3d3d0}.pv-blank{background:#fff6c7}
+.rm-meta{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.rm-scroll{overflow-x:auto;margin-top:10px;border:1px solid var(--line,#dde3d6);border-radius:10px}
+.rm-table{border-collapse:collapse;width:100%;font-size:.86rem}
+.rm-table th,.rm-table td{border-bottom:1px solid #e6eae1;padding:5px 6px;text-align:left;vertical-align:middle}
+.rm-table thead th{background:#243c35;color:#fff;font-weight:600;font-size:.78rem;white-space:normal;min-width:84px}
+.rm-table input,.rm-table select{font:inherit;width:100%;min-width:0;border:1px solid #dde3d6;border-radius:6px;padding:4px 6px;background:#fffdf3}
+.rm-roles td:nth-child(1){min-width:150px}.rm-roles td:nth-child(4){min-width:260px}.rm-roles td:nth-child(5){min-width:180px}
+.rm-perms .rm-perm{position:sticky;left:0;background:#fff;min-width:230px;max-width:280px;font-weight:400;z-index:1}
+.rm-perms thead .rm-perm{background:#243c35}
+.rm-perms td.rm-cell select{min-width:104px;border:0;font-size:.8rem}
+.rm-group th{background:#e8ede4;color:#243c35;font-weight:700}
+.rm-off td,.rm-off th{opacity:.45}.rm-off th.rm-perm{text-decoration:line-through}
+.rm-coloff{opacity:.4}
+.rm-del{border:0;background:none;font-size:18px;color:#a33;cursor:pointer;line-height:1}
+.rm-add form,.rm-addperm{display:flex;gap:8px;margin-top:10px}.rm-add input,.rm-addperm input{flex:1}
+.rm-addperm select,.rm-addperm input{font:inherit;border:1px solid #dde3d6;border-radius:8px;padding:6px 8px}
+.rm-table select.pv-all{background:#cdebd5}.rm-table select.pv-own{background:#d8e8f6}.rm-table select.pv-view{background:#ede3f7}.rm-table select.pv-no{background:#f3d3d0}.rm-table select.pv-blank{background:#fff6c7}
+.rm-roles td:nth-child(3){min-width:132px}.rm-roles td:nth-child(2){min-width:78px}
+.rm-add form button,.rm-addperm button{flex:none;white-space:nowrap}.rm-add form input{min-width:200px}
+.rm-perms td.rm-cell{padding:3px}

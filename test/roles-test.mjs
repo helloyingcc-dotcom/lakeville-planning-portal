@@ -1,0 +1,27 @@
+// Run with: node test/harness.mjs > /tmp/harness.log &  then node test/roles-test.mjs
+import { readFileSync } from 'node:fs';
+const T = JSON.parse(readFileSync('/tmp/harness.log', 'utf8').split('TOKENS ')[1]);
+const B = 'http://localhost:8787', O = { Origin: B };
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) pass++; else { fail++; console.log('FAIL', m); } };
+const call = async (who, path, opts = {}) => { const r = await fetch(B + path, { ...opts, headers: { 'Cf-Access-Jwt-Assertion': T[who], ...(opts.method && opts.method !== 'GET' ? O : {}), 'Content-Type': 'application/json', ...opts.headers } }); let j = null; try { j = await r.clone().json(); } catch {} return { s: r.status, j }; };
+const post = (who, body) => call(who, '/api/roles', { method: 'POST', body: JSON.stringify(body) });
+let g = await call('jessie', '/api/roles');
+ok(g.s === 200 && g.j.version === 0 && g.j.data.roles.length === 9 && g.j.data.perms.length === 15, 'default sheet');
+ok(g.j.data.cells['p7|r3'] === 'All' && g.j.data.cells['p7|r1'] === 'No', 'treasurer verifies, co-pres does not');
+let r = await post('jessie', { op: 'cell', perm: 'p7', role: 'r1', value: 'View only' });
+ok(r.s === 200 && r.j.version === 1 && r.j.data.cells['p7|r1'] === 'View only', 'cell saved');
+ok((await post('jessie', { op: 'cell', perm: 'p7', role: 'r1', value: 'Maybe' })).s === 400, 'bad value refused');
+r = await post('jessie', { op: 'addRole', title: 'Vice Treasurer' });
+const nr = r.j.data.roles.at(-1); ok(nr.title === 'Vice Treasurer' && nr.added, 'role added');
+r = await post('jessie', { op: 'addPerm', label: 'Count the raffle box', area: 'Money' });
+const np = r.j.data.perms.at(-1); ok(np.area === 'Money' && np.added, 'perm added');
+ok((await post('jessie', { op: 'cell', perm: np.id, role: nr.id, value: 'All' })).j.data.cells[np.id + '|' + nr.id] === 'All', 'cell on new row/col');
+ok((await post('jessie', { op: 'delRole', id: 'r1' })).s === 400, 'built-in role not deletable');
+r = await post('jessie', { op: 'delRole', id: nr.id }); ok(!r.j.data.roles.some(x => x.id === nr.id) && !Object.keys(r.j.data.cells).some(k => k.endsWith('|' + nr.id)), 'added role deleted with cells');
+r = await post('jessie', { op: 'role', id: 'r4', use: 'No', title: 'Recording Secretary' }); ok(r.j.data.roles[3].use === 'No' && r.j.data.roles[3].title === 'Recording Secretary', 'role edited');
+r = await post('jessie', { op: 'perm', id: 'p2', keep: 'No', notes: 'not needed' }); ok(r.j.data.perms[1].keep === 'No', 'perm keep no');
+ok((await post('jessie', { op: 'role', id: 'r2', title: '  ' })).s === 400, 'empty title refused');
+ok((await call('jessie', '/api/roles', { method: 'POST', body: '{}', headers: { Origin: 'https://evil.example' } })).s === 403, 'cross-origin refused');
+g = await call('ying', '/api/roles'); ok(g.j.updated_by && g.j.version >= 7, 'owner sees same sheet ' + g.j.updated_by);
+console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
