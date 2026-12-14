@@ -512,7 +512,9 @@ async function notifyAllPost(request, env, user) {
     else if (!last && d.status === 'waiting') add(d.asked_by, d, d.kind === 'ask' ? 'asks' : 'rows');
   }
   const base = portalUrl(env), out = [];
+  const only = Array.isArray(p.only) ? p.only.filter(x => typeof x === 'string').map(x => x.toLowerCase()) : null;
   for (const [name, targets] of Object.entries(per)) {
+    if (only && !only.includes(name.toLowerCase())) continue;
     const to = await personEmail(env, name), first = name.split(' ')[0];
     const items = Object.entries(targets).map(([t, c]) => { const { label, page } = fieldLabel(t);
       const bits = [c.replies && (c.replies === 1 ? 'DBY replied to your comment' : `DBY replied to ${c.replies} of your comments`), c.rows && `${c.rows} item${c.rows > 1 ? 's' : ''} to approve`, c.asks && `${c.asks} question${c.asks > 1 ? 's' : ''} for you`].filter(Boolean).join(' · ');
