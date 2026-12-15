@@ -999,7 +999,7 @@ const groupOf = target => decList().filter(d => d.target === target);
 const rowsOf = target => groupOf(target).filter(d => d.kind !== 'ask');
 const asksOf = target => groupOf(target).filter(d => d.kind === 'ask');
 const lastTalk = d => [...d.log].reverse().find(l => ['question', 'reply', 'changes', 'answer', 'revised', 'posted'].includes(l.kind));
-const ownerNeeds = d => d.kind === 'ask' ? d.status === 'answered' && lastTalk(d)?.kind === 'answer' : (d.status === 'changes' && lastTalk(d)?.kind !== 'reply') || lastTalk(d)?.kind === 'question';
+const ownerNeeds = d => [...d.log].pop()?.kind === 'handled' ? false : d.kind === 'ask' ? d.status === 'answered' && lastTalk(d)?.kind === 'answer' : (d.status === 'changes' && lastTalk(d)?.kind !== 'reply') || lastTalk(d)?.kind === 'question';
 const lastAct = d => [...d.log].reverse().find(l => ['question', 'reply', 'changes', 'answer', 'revised', 'posted', 'approve', 'approved', 'ack'].includes(l.kind));
 const lakeNeeds = d => { const a = lastAct(d); if (a && (/^approve/.test(a.kind) || a.kind === 'ack')) return false; return d.status === 'waiting' || lastTalk(d)?.kind === 'reply'; };
 const involved = d => new Set([d.asked_by, ...d.log.filter(l => ['changes', 'question', 'answer'].includes(l.kind)).map(l => l.author_name)].filter(Boolean).map(n => n.toLowerCase()));
@@ -1119,6 +1119,7 @@ function responsePanel(target, rows) {
           : owner ? h('span', { class: 'st-pill st-' + r.status }, r.status === 'changes' ? '💬 Responded' : 'Waiting')
           : [h('button', { type: 'button', class: 'mini approve', disabled: D.busy, title: 'Approve this row', onclick: () => decSend(r, 'approve') }, '✓'), h('button', { type: 'button', class: 'mini', title: 'Respond to this row', onclick: () => decToggle(r, 'changes') }, '💬')],
           owner && (r.status === 'changes' || lastTalk(r)?.kind === 'question') ? h('button', { type: 'button', class: 'mini', onclick: () => decToggle(r, 'reply') }, 'Reply') : null,
+          owner && ownerNeeds(r) ? h('button', { type: 'button', class: 'mini quietish', title: 'Covered elsewhere: remove from your list without replying', disabled: D.busy, onclick: () => decSend(r, 'handled') }, '✓ Handled') : null,
           !owner && r.status === 'approved' ? h('button', { type: 'button', class: 'mini quietish', title: 'Respond', onclick: () => decToggle(r, 'changes') }, '💬') : null),
         decTalk(r) ? h('div', { class: 'dec-sub' }, decTalk(r),
           !owner && lastAct(r)?.kind === 'reply' && !D.open[r.id] ? h('div', { class: 'your-turn' }, h('span', null, 'DBY replied. Your turn:'),
@@ -1140,7 +1141,7 @@ function asksPanel(target, asks) {
     !owner && a.status === 'answered' && lastAct(a)?.kind === 'reply' && !D.open[a.id] ? h('div', { class: 'your-turn' }, h('span', null, 'DBY replied. Your turn:'),
       h('button', { type: 'button', class: 'mini', title: 'I read it, nothing to add', disabled: D.busy, onclick: () => decSend(a, 'ack') }, '👍 Got it'),
       h('button', { type: 'button', class: 'mini', onclick: () => decToggle(a, 'answer') }, '💬 Reply')) :
-    a.status === 'answered' && !D.open[a.id] ? h('div', { class: 'dactions' }, h('span', { class: 'ok-by' }, '✓ Answered by ' + (a.status_by || '')), owner ? h('button', { type: 'button', class: 'mini', onclick: () => decToggle(a, 'reply') }, 'Reply') : h('button', { type: 'button', class: 'mini quietish', onclick: () => decToggle(a, 'answer') }, 'Add more')) : null,
+    a.status === 'answered' && !D.open[a.id] ? h('div', { class: 'dactions' }, h('span', { class: 'ok-by' }, '✓ Answered by ' + (a.status_by || '')), owner ? [h('button', { type: 'button', class: 'mini', onclick: () => decToggle(a, 'reply') }, 'Reply'), ownerNeeds(a) ? h('button', { type: 'button', class: 'mini quietish', title: 'Covered elsewhere: remove from your list without replying', disabled: D.busy, onclick: () => decSend(a, 'handled') }, '✓ Mark as handled') : null] : h('button', { type: 'button', class: 'mini quietish', onclick: () => decToggle(a, 'answer') }, 'Add more')) : null,
     D.open[a.id] === 'reply' ? decReplyBox(a, 'reply', 'Your reply', 'Send reply')
       : !owner && (a.status !== 'answered' || D.open[a.id] === 'answer') ? decReplyBox(a, 'answer', 'Your answer', 'Send answer')
       : owner && a.status !== 'answered' ? h('small', { class: 'muted' }, 'Waiting for Lakeville’s answer') : null)),

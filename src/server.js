@@ -407,6 +407,13 @@ async function decisionRespond(p, env, user) {
     const row = await env.DB.prepare("UPDATE decision_log SET body=? WHERE id=? AND decision_id=? AND author_id=? AND kind IN ('reply','changes','question','answer') RETURNING id").bind(p.note.trim(), p.logId, p.id, user.userId).first();
     return row ? json({ ok: true }) : json({ error: 'You can only edit your own messages.' }, 403);
   }
+  if (p.action === 'handled') {   // DBY: covered elsewhere, nothing to reply here (clears DBY's own list, Lakeville isn't notified)
+    if (!user.isOwner || !uuid(p.id)) return json({ error: 'Invalid response.' }, 400);
+    const d = await env.DB.prepare('SELECT * FROM decisions WHERE id=?').bind(p.id).first();
+    if (!d) return json({ error: 'That decision was removed.' }, 404);
+    await decLog(env, p.id, 'handled', user, '', d.version);
+    return json({ ok: true });
+  }
   if (p.action === 'ack') {   // Lakeville read DBY's reply and has nothing to add: clears it from their to-do list
     if (user.isOwner || !uuid(p.id)) return json({ error: 'Invalid response.' }, 400);
     const d = await env.DB.prepare('SELECT * FROM decisions WHERE id=?').bind(p.id).first();
