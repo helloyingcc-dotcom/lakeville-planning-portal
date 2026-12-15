@@ -352,3 +352,6 @@ h1,.welcome h2,.tier-head h2{color:var(--lv-navy)}
 .rm-roles td:nth-child(3){min-width:132px}.rm-roles td:nth-child(2){min-width:78px}
 .rm-add form button,.rm-addperm button{flex:none;white-space:nowrap}.rm-add form input{min-width:200px}
 .rm-perms td.rm-cell{padding:3px}
+.dec-listh{font-size:1.05rem;margin:18px 0 8px}
+.dec-more{margin-top:14px}.dec-more>summary{cursor:pointer;font-weight:600;color:#243c35;padding:6px 0}
+.dec-empty{padding:12px 14px;background:#f2f6ef;border-radius:10px}

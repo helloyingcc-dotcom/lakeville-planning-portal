@@ -496,22 +496,39 @@ async function notifyPost(request, env, user) {
 }
 
 // Owner: one email per Lakeville person listing everything waiting for them (DBY replied to them, or DBY's rows/questions on their answers still open)
+
+/* Who is waiting on what: name -> target -> {rows, asks, replies}. Lakeville's turn = DBY replied last (and nothing approved since),
+   or a new row/question nobody has answered yet. Used by the update emails and each person's to-do list. */
+async function waitingPer(env) {
+  const decs = (await env.DB.prepare('SELECT * FROM decisions').all()).results;
+  const logs = (await env.DB.prepare('SELECT * FROM decision_log ORDER BY created_at').all()).results;
+  const by = {}; for (const l of logs) (by[l.decision_id] ||= []).push(l);
+  const per = {};
+  const add = (name, d, k) => { if (!name || /^ying$/i.test(name)) return; const t = ((per[name] ||= {})[d.target] ||= { rows: 0, asks: 0, replies: 0 }); t[k]++; };
+  for (const d of decs) {
+    const all = by[d.id] || [];
+    const talk = all.filter(l => ['changes', 'question', 'answer', 'reply'].includes(l.kind)), last = talk[talk.length - 1];
+    const lastAny = all.filter(l => ['changes', 'question', 'answer', 'reply', 'approve', 'approved'].includes(l.kind)).pop();
+    if (last?.kind === 'reply' && lastAny === last) { const lake = [...new Set(talk.filter(l => l.kind !== 'reply').map(l => l.author_name))]; (lake.length ? lake : [d.asked_by]).forEach(n => add(n, d, 'replies')); }
+    else if (!last && d.status === 'waiting') add(d.asked_by, d, d.kind === 'ask' ? 'asks' : 'rows');
+  }
+  return per;
+}
+async function todoGet(env, user) {
+  const per = await waitingPer(env), me = (user.displayName || '').toLowerCase();
+  const mine = Object.entries(per).find(([n]) => n.toLowerCase() === me)?.[1] || {};
+  const items = Object.entries(mine).map(([t, c]) => { const { label, page } = fieldLabel(t);
+    return { target: t, label: label.replace(/^Event \d+ · /, ''), page, replies: c.replies, rows: c.rows, asks: c.asks }; });
+  return json({ name: user.displayName, items });
+}
+
 async function notifyAllPost(request, env, user) {
   if (!user.isOwner) return json({ error: 'Only DBY can send this.' }, 403);
   let p = {}; try { p = await readJson(request, 8000); } catch {}
   const clean = (v, n) => typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : '';
   const greet = clean(p.greeting, 80), intro = clean(p.intro, 3000), outro = clean(p.outro, 2000), subj = clean(p.subject, 150);
   const paras = t => t.split(/\n\s*\n/).map(x => `<p>${esc(x).replace(/\n/g, '<br>')}</p>`).join('');
-  const decs = (await env.DB.prepare('SELECT * FROM decisions').all()).results;
-  const logs = (await env.DB.prepare('SELECT * FROM decision_log ORDER BY created_at').all()).results;
-  const by = {}; for (const l of logs) (by[l.decision_id] ||= []).push(l);
-  const per = {};   // name -> target -> {rows, asks, replies}
-  const add = (name, d, k) => { if (!name || /^ying$/i.test(name)) return; const t = ((per[name] ||= {})[d.target] ||= { rows: 0, asks: 0, replies: 0 }); t[k]++; };
-  for (const d of decs) {
-    const talk = (by[d.id] || []).filter(l => ['changes', 'question', 'answer', 'reply'].includes(l.kind)), last = talk[talk.length - 1];
-    if (last?.kind === 'reply') { const lake = [...new Set(talk.filter(l => l.kind !== 'reply').map(l => l.author_name))]; (lake.length ? lake : [d.asked_by]).forEach(n => add(n, d, 'replies')); }
-    else if (!last && d.status === 'waiting') add(d.asked_by, d, d.kind === 'ask' ? 'asks' : 'rows');
-  }
+  const per = await waitingPer(env);
   const base = portalUrl(env), out = [];
   const only = Array.isArray(p.only) ? p.only.filter(x => typeof x === 'string').map(x => x.toLowerCase()) : null;
   for (const [name, targets] of Object.entries(per)) {
@@ -873,6 +890,7 @@ async function handle(request, env) {
     if (path === '/' && method === 'GET') return page(HTML);
     if (path === '/app-preview.html' && method === 'GET') return user.isOwner && !url.searchParams.has('clean') ? page(PREVIEW_HTML) : url.searchParams.get('screen') ? page(PREVIEW_CLEAN_HTML) : json({ error: 'Not found.' }, 404);
     if (path === '/api/presence' && method === 'GET') return await presenceGet(env, user);
+    if (path === '/api/todo' && method === 'GET') return await todoGet(env, user);
     if (path === '/api/roles') { if (method === 'GET') return await rolesGet(env); if (method === 'POST') return await rolesPost(request, env, user); }
     if (path === '/api/me') {
       if (method === 'GET') return json({ email: user.email, name: user.displayName, named: user.named, isOwner: user.isOwner, attachments: !!env.BUCKET, version: VERSION });

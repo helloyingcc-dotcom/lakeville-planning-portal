@@ -1000,8 +1000,11 @@ const rowsOf = target => groupOf(target).filter(d => d.kind !== 'ask');
 const asksOf = target => groupOf(target).filter(d => d.kind === 'ask');
 const lastTalk = d => [...d.log].reverse().find(l => ['question', 'reply', 'changes', 'answer', 'revised', 'posted'].includes(l.kind));
 const ownerNeeds = d => d.kind === 'ask' ? d.status === 'answered' && lastTalk(d)?.kind === 'answer' : (d.status === 'changes' && lastTalk(d)?.kind !== 'reply') || lastTalk(d)?.kind === 'question';
-const lakeNeeds = d => d.status === 'waiting' || lastTalk(d)?.kind === 'reply';
-function decAttention() { const f = S.me?.isOwner ? ownerNeeds : lakeNeeds; return decList().filter(f).length; }
+const lastAct = d => [...d.log].reverse().find(l => ['question', 'reply', 'changes', 'answer', 'revised', 'posted', 'approve', 'approved'].includes(l.kind));
+const lakeNeeds = d => { const a = lastAct(d); if (a && /^approve/.test(a.kind)) return false; return d.status === 'waiting' || lastTalk(d)?.kind === 'reply'; };
+const involved = d => new Set([d.asked_by, ...d.log.filter(l => ['changes', 'question', 'answer'].includes(l.kind)).map(l => l.author_name)].filter(Boolean).map(n => n.toLowerCase()));
+const myNeeds = d => lakeNeeds(d) && involved(d).has((S.me?.name || '').toLowerCase());
+function decAttention() { const f = S.me?.isOwner ? ownerNeeds : myNeeds; return new Set(decList().filter(f).map(d => d.target)).size; }
 function targets() { return [...new Set(decList().map(d => d.target).filter(Boolean))]; }
 async function pollDecisions() {
   if (document.hidden && D.list !== null) return;
@@ -1029,13 +1032,14 @@ function openFromHash(tries = 0) {   // links from the app demo: /#q=field:<sect
   if (/^field:[a-z]+:\w+$/i.test(target)) goQuestion(target, m[2] || 'resp');
 }
 addEventListener('hashchange', () => openFromHash());
-function firstPending() { const f = S.me?.isOwner ? ownerNeeds : lakeNeeds, d = decList().find(f); return d ? [d.target, d.kind === 'ask' ? 'ask' : 'resp'] : null; }
+function firstPending() { const f = S.me?.isOwner ? ownerNeeds : myNeeds, d = decList().find(f); return d ? [d.target, d.kind === 'ask' ? 'ask' : 'resp'] : null; }
 function decBanner() {
   const n = decAttention(), owner = S.me?.isOwner;
   if (!n || !D.list) return h('div', { id: 'dec-banner' });
   return h('div', { id: 'dec-banner', class: 'dec-banner', role: 'status' }, h('span', { class: 'dec-banner-icon', 'aria-hidden': 'true' }, '📋'),
-    h('span', null, owner ? h('strong', null, n + (n === 1 ? ' response from Lakeville needs' : ' responses from Lakeville need') + ' your attention') : [h('strong', null, 'DBY responded to your answers.'), ' ' + n + (n === 1 ? ' item needs' : ' items need') + ' your OK or a reply.']),
-    h('button', { class: 'primary', type: 'button', onclick: () => { const p = firstPending(); if (p) goQuestion(p[0], p[1]); } }, 'Review'));
+    h('span', null, owner ? h('strong', null, n + (n === 1 ? ' response from Lakeville needs' : ' responses from Lakeville need') + ' your attention') : [h('strong', null, n + (n === 1 ? ' question is' : ' questions are') + ' waiting for you.'), ' DBY replied or needs your OK. Your to-do list shows exactly which ones.']),
+    owner ? h('button', { class: 'primary', type: 'button', onclick: () => { const p = firstPending(); if (p) goQuestion(p[0], p[1]); } }, 'Review')
+      : h('button', { class: 'primary', type: 'button', onclick: () => setTab('decisions') }, 'Open my to-do list'));
 }
 const statusLine = d => d.kind === 'ask' ? (d.status === 'answered' ? 'Answered' : 'Needs your answer') : d.status === 'approved' ? 'Approved' : d.status === 'changes' ? 'Responded' : 'Waiting';
 function decZone(target) {
@@ -1237,14 +1241,26 @@ function decisionsPage() {
       owner ? h('section', { class: 'panel', id: 'presence' }, presenceView()) : null,
       h('p', null, owner ? 'Use “Respond” beside any Lakeville answer to reply with a chart. Lakeville approves each row inside the question.' : 'DBY replies inside each question, under the “DBY’s response” tab. Approve each row or respond to it. Approved rows are what DBY builds.')),
     D.list === null ? h('p', { role: 'status' }, 'Loading…') : !ts.length ? h('div', { class: 'dec-empty' }, owner ? 'No responses yet.' : 'Nothing to review yet.') :
-    h('div', { class: 'dec-summary' }, ts.map(t => {
-      const rows = rowsOf(t), asks = asksOf(t), ok = rows.filter(r => r.status === 'approved').length, resp = rows.filter(r => r.status === 'changes').length, open = asks.filter(a => a.status !== 'answered').length;
-      const needs = groupOf(t).some(owner ? ownerNeeds : lakeNeeds);
-      return h('button', { type: 'button', class: 'dec-sumrow' + (needs ? ' needs' : ''), onclick: () => goQuestion(t, open && !owner && !rows.some(lakeNeeds) ? 'ask' : 'resp') },
-        h('span', { class: 'dec-sumq' }, h('strong', null, whereFor(t)), groupOf(t)[0]?.asked_by ? h('small', null, 'From ' + groupOf(t)[0].asked_by) : null),
-        h('span', { class: 'dec-sumst' }, rows.length ? ok + ' of ' + rows.length + ' approved' : '', resp ? ' · ' + resp + ' responded' : '', asks.length ? ' · DBY asks: ' + (open ? open + ' open' : 'answered') : ''),
-        h('span', { class: 'dec-sumgo' }, needs ? (owner ? 'Needs you →' : 'Review →') : 'Open →'));
-    })));
+    decLists(ts, owner));
+}
+function decRow(t, owner) {
+  const rows = rowsOf(t), asks = asksOf(t), ok = rows.filter(r => r.status === 'approved').length, resp = rows.filter(r => r.status === 'changes').length, open = asks.filter(a => a.status !== 'answered').length;
+  const needs = groupOf(t).some(owner ? ownerNeeds : lakeNeeds);
+  return h('button', { type: 'button', class: 'dec-sumrow' + (needs ? ' needs' : ''), onclick: () => goQuestion(t, open && !owner && !rows.some(lakeNeeds) ? 'ask' : 'resp') },
+    h('span', { class: 'dec-sumq' }, h('strong', null, whereFor(t)), groupOf(t)[0]?.asked_by ? h('small', null, 'From ' + groupOf(t)[0].asked_by) : null),
+    h('span', { class: 'dec-sumst' }, rows.length ? ok + ' of ' + rows.length + ' approved' : '', resp ? ' · ' + resp + ' responded' : '', asks.length ? ' · DBY asks: ' + (open ? open + ' open' : 'answered') : ''),
+    h('span', { class: 'dec-sumgo' }, needs ? (owner ? 'Needs you →' : 'Review →') : 'Open →'));
+}
+function decLists(ts, owner) {
+  const mine = ts.filter(t => groupOf(t).some(owner ? ownerNeeds : myNeeds));
+  const others = owner ? [] : ts.filter(t => !mine.includes(t) && groupOf(t).some(lakeNeeds));
+  const rest = ts.filter(t => !mine.includes(t) && !others.includes(t));
+  return h('div', { class: 'dec-lists' },
+    h('h2', { class: 'dec-listh' }, owner ? 'Needs your reply (' + mine.length + ')' : 'Your to-do list (' + mine.length + ')'),
+    mine.length ? h('div', { class: 'dec-summary' }, mine.map(t => decRow(t, owner)))
+      : h('p', { class: 'dec-empty' }, owner ? 'Nothing waiting for you.' : 'Nothing is waiting for you right now. 🎉'),
+    others.length ? h('details', { class: 'dec-more' }, h('summary', null, 'Waiting for others on your team (' + others.length + ')'), h('div', { class: 'dec-summary' }, others.map(t => decRow(t, owner)))) : null,
+    rest.length ? h('details', { class: 'dec-more' }, h('summary', null, (owner ? 'Waiting for Lakeville or done (' : 'Done or nothing to do (') + rest.length + ')'), h('div', { class: 'dec-summary' }, rest.map(t => decRow(t, owner)))) : null);
 }
 
 /* ---------- who's been here (owner only) ---------- */
