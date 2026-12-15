@@ -407,6 +407,14 @@ async function decisionRespond(p, env, user) {
     const row = await env.DB.prepare("UPDATE decision_log SET body=? WHERE id=? AND decision_id=? AND author_id=? AND kind IN ('reply','changes','question','answer') RETURNING id").bind(p.note.trim(), p.logId, p.id, user.userId).first();
     return row ? json({ ok: true }) : json({ error: 'You can only edit your own messages.' }, 403);
   }
+  if (p.action === 'ack') {   // Lakeville read DBY's reply and has nothing to add: clears it from their to-do list
+    if (user.isOwner || !uuid(p.id)) return json({ error: 'Invalid response.' }, 400);
+    const d = await env.DB.prepare('SELECT * FROM decisions WHERE id=?').bind(p.id).first();
+    if (!d) return json({ error: 'That decision was removed.' }, 404);
+    await decLog(env, p.id, 'ack', user, '', d.version);
+    await queueOwner(env, user, 'read your reply on “' + clip(d.title, 90) + '” (no changes)', d.target ? '/#q=' + encodeURIComponent(d.target) + '&v=' + (d.kind === 'ask' ? 'ask' : 'resp') : '/');
+    return json({ ok: true });
+  }
   if (!uuid(p.id) || !['approve', 'changes', 'question', 'reply', 'answer'].includes(p.action) || (p.note != null && (typeof p.note !== 'string' || p.note.length > 4000))) return json({ error: 'Invalid response.' }, 400);
   const note = (p.note || '').trim();
   if (['changes', 'question', 'reply', 'answer'].includes(p.action) && !note) return json({ error: p.action === 'changes' ? 'Write your response.' : p.action === 'answer' ? 'Write your answer.' : 'Write your message.' }, 400);
@@ -508,7 +516,7 @@ async function waitingPer(env) {
   for (const d of decs) {
     const all = by[d.id] || [];
     const talk = all.filter(l => ['changes', 'question', 'answer', 'reply'].includes(l.kind)), last = talk[talk.length - 1];
-    const lastAny = all.filter(l => ['changes', 'question', 'answer', 'reply', 'approve', 'approved'].includes(l.kind)).pop();
+    const lastAny = all.filter(l => ['changes', 'question', 'answer', 'reply', 'approve', 'approved', 'ack'].includes(l.kind)).pop();
     if (last?.kind === 'reply' && lastAny === last) { const lake = [...new Set(talk.filter(l => l.kind !== 'reply').map(l => l.author_name))]; (lake.length ? lake : [d.asked_by]).forEach(n => add(n, d, 'replies')); }
     else if (!last && d.status === 'waiting') add(d.asked_by, d, d.kind === 'ask' ? 'asks' : 'rows');
   }

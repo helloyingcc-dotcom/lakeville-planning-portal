@@ -1000,8 +1000,8 @@ const rowsOf = target => groupOf(target).filter(d => d.kind !== 'ask');
 const asksOf = target => groupOf(target).filter(d => d.kind === 'ask');
 const lastTalk = d => [...d.log].reverse().find(l => ['question', 'reply', 'changes', 'answer', 'revised', 'posted'].includes(l.kind));
 const ownerNeeds = d => d.kind === 'ask' ? d.status === 'answered' && lastTalk(d)?.kind === 'answer' : (d.status === 'changes' && lastTalk(d)?.kind !== 'reply') || lastTalk(d)?.kind === 'question';
-const lastAct = d => [...d.log].reverse().find(l => ['question', 'reply', 'changes', 'answer', 'revised', 'posted', 'approve', 'approved'].includes(l.kind));
-const lakeNeeds = d => { const a = lastAct(d); if (a && /^approve/.test(a.kind)) return false; return d.status === 'waiting' || lastTalk(d)?.kind === 'reply'; };
+const lastAct = d => [...d.log].reverse().find(l => ['question', 'reply', 'changes', 'answer', 'revised', 'posted', 'approve', 'approved', 'ack'].includes(l.kind));
+const lakeNeeds = d => { const a = lastAct(d); if (a && (/^approve/.test(a.kind) || a.kind === 'ack')) return false; return d.status === 'waiting' || lastTalk(d)?.kind === 'reply'; };
 const involved = d => new Set([d.asked_by, ...d.log.filter(l => ['changes', 'question', 'answer'].includes(l.kind)).map(l => l.author_name)].filter(Boolean).map(n => n.toLowerCase()));
 const myNeeds = d => lakeNeeds(d) && involved(d).has((S.me?.name || '').toLowerCase());
 function decAttention() { const f = S.me?.isOwner ? ownerNeeds : myNeeds; return new Set(decList().filter(f).map(d => d.target)).size; }
@@ -1095,9 +1095,9 @@ async function decCall(fn, after) {
 }
 const decParas = text => String(text).split(/\n{2,}/).map(p => h('p', null, ...p.split('\n').flatMap((l, i) => i ? [h('br'), l] : [l])));
 function decTalk(d) {
-  const items = d.log.filter(l => ['changes', 'question', 'reply', 'answer', 'revised'].includes(l.kind) && (l.body || l.kind === 'revised'));
+  const items = d.log.filter(l => ['changes', 'question', 'reply', 'answer', 'revised', 'ack'].includes(l.kind) && (l.body || l.kind === 'revised' || l.kind === 'ack'));
   if (!items.length) return null;
-  return h('ol', { class: 'dlog' }, items.map(l => h('li', { class: 'k-' + l.kind }, h('strong', null, l.author_name), ' ' + ({ changes: 'responded', question: 'asked', reply: 'replied', answer: 'answered', revised: 'updated this' }[l.kind]) + ' · ' + fmtTime(l.created_at), l.body ? h('div', null, decParas(l.body)) : null)));
+  return h('ol', { class: 'dlog' }, items.map(l => h('li', { class: 'k-' + l.kind }, h('strong', null, l.author_name), ' ' + ({ changes: 'responded', question: 'asked', reply: 'replied', answer: 'answered', revised: 'updated this', ack: 'read this 👍' }[l.kind]) + ' · ' + fmtTime(l.created_at), l.body ? h('div', null, decParas(l.body)) : null)));
 }
 function decReplyBox(d, kind, label, button) {
   return h('div', { class: 'dreply' }, h('label', { for: 'dec-note-' + d.id }, label),
@@ -1121,7 +1121,8 @@ function responsePanel(target, rows) {
           owner && (r.status === 'changes' || lastTalk(r)?.kind === 'question') ? h('button', { type: 'button', class: 'mini', onclick: () => decToggle(r, 'reply') }, 'Reply') : null,
           !owner && r.status === 'approved' ? h('button', { type: 'button', class: 'mini quietish', title: 'Respond', onclick: () => decToggle(r, 'changes') }, '💬') : null),
         decTalk(r) ? h('div', { class: 'dec-sub' }, decTalk(r),
-          !owner && lastTalk(r)?.kind === 'reply' && !D.open[r.id] ? h('div', { class: 'your-turn' }, h('span', null, 'DBY replied. Your turn:'),
+          !owner && lastAct(r)?.kind === 'reply' && !D.open[r.id] ? h('div', { class: 'your-turn' }, h('span', null, 'DBY replied. Your turn:'),
+            h('button', { type: 'button', class: 'mini', title: 'I read it, nothing to add', disabled: D.busy, onclick: () => decSend(r, 'ack') }, '👍 Got it'),
             h('button', { type: 'button', class: 'mini', onclick: () => decToggle(r, 'changes') }, '💬 Reply'),
             r.status !== 'approved' ? h('button', { type: 'button', class: 'mini approve', disabled: D.busy, onclick: () => decSend(r, 'approve') }, '✓ Approve as is') : null) : null) : null,
         D.open[r.id] ? h('div', { class: 'dec-sub' }, D.open[r.id] === 'reply' ? decReplyBox(r, 'reply', 'Your reply', 'Send reply') : decReplyBox(r, 'changes', 'Your response to “' + r.title + '”', 'Send response')) : null))),
@@ -1136,6 +1137,9 @@ function asksPanel(target, asks) {
   return h('div', { class: 'dec-panel', role: 'tabpanel' }, forLine(asks[0]), asks.map(a => h('div', { class: 'dec-askcard st-' + a.status },
     h('div', { class: 'dec-askq' }, h('span', { class: 'dec-q-icon', 'aria-hidden': 'true' }, '?'), h('div', null, decParas(a.title), a.answer ? h('small', null, a.answer) : null)),
     decTalk(a),
+    !owner && a.status === 'answered' && lastAct(a)?.kind === 'reply' && !D.open[a.id] ? h('div', { class: 'your-turn' }, h('span', null, 'DBY replied. Your turn:'),
+      h('button', { type: 'button', class: 'mini', title: 'I read it, nothing to add', disabled: D.busy, onclick: () => decSend(a, 'ack') }, '👍 Got it'),
+      h('button', { type: 'button', class: 'mini', onclick: () => decToggle(a, 'answer') }, '💬 Reply')) :
     a.status === 'answered' && !D.open[a.id] ? h('div', { class: 'dactions' }, h('span', { class: 'ok-by' }, '✓ Answered by ' + (a.status_by || '')), owner ? h('button', { type: 'button', class: 'mini', onclick: () => decToggle(a, 'reply') }, 'Reply') : h('button', { type: 'button', class: 'mini quietish', onclick: () => decToggle(a, 'answer') }, 'Add more')) : null,
     D.open[a.id] === 'reply' ? decReplyBox(a, 'reply', 'Your reply', 'Send reply')
       : !owner && (a.status !== 'answered' || D.open[a.id] === 'answer') ? decReplyBox(a, 'answer', 'Your answer', 'Send answer')
@@ -1248,8 +1252,13 @@ function decRow(t, owner) {
   const needs = groupOf(t).some(owner ? ownerNeeds : lakeNeeds);
   return h('button', { type: 'button', class: 'dec-sumrow' + (needs ? ' needs' : ''), onclick: () => goQuestion(t, open && !owner && !rows.some(lakeNeeds) ? 'ask' : 'resp') },
     h('span', { class: 'dec-sumq' }, h('strong', null, whereFor(t)), groupOf(t)[0]?.asked_by ? h('small', null, 'From ' + groupOf(t)[0].asked_by) : null),
+    !owner && groupOf(t).some(myNeeds) ? h('span', { class: 'dec-sumst todo' }, todoWhat(t)) :
     h('span', { class: 'dec-sumst' }, rows.length ? ok + ' of ' + rows.length + ' approved' : '', resp ? ' · ' + resp + ' responded' : '', asks.length ? ' · DBY asks: ' + (open ? open + ' open' : 'answered') : ''),
     h('span', { class: 'dec-sumgo' }, needs ? (owner ? 'Needs you →' : 'Review →') : 'Open →'));
+}
+function todoWhat(t) {
+  const g = groupOf(t).filter(myNeeds), rep = g.filter(d => lastAct(d)?.kind === 'reply').length, appr = g.filter(d => d.kind !== 'ask' && d.status === 'waiting' && lastAct(d)?.kind !== 'reply').length, q = g.filter(d => d.kind === 'ask' && d.status !== 'answered').length;
+  return [rep && (rep === 1 ? 'DBY replied to you' : 'DBY replied ' + rep + ' times'), appr && (appr === 1 ? '1 item to approve' : appr + ' items to approve'), q && (q === 1 ? '1 question for you' : q + ' questions for you')].filter(Boolean).join(' · ');
 }
 function decLists(ts, owner) {
   const mine = ts.filter(t => groupOf(t).some(owner ? ownerNeeds : myNeeds));
