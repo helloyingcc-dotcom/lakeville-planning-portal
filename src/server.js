@@ -546,7 +546,10 @@ async function notifyAllPost(request, env, user) {
   const per = await waitingPer(env);
   const base = portalUrl(env), out = [];
   const only = Array.isArray(p.only) ? p.only.filter(x => typeof x === 'string').map(x => x.toLowerCase()) : null;
-  for (const [name, targets] of Object.entries(per)) {
+  const entries = Object.entries(per);
+  // includeEmpty: also email people in `only` who have nothing waiting (a plain reminder, no list)
+  if (only && p.includeEmpty) for (const n of p.only) if (typeof n === 'string' && !entries.some(([k]) => k.toLowerCase() === n.toLowerCase())) entries.push([n.slice(0, 80), {}]);
+  for (const [name, targets] of entries) {
     if (only && !only.includes(name.toLowerCase())) continue;
     const to = await personEmail(env, name), first = name.split(' ')[0];
     const items = Object.entries(targets).map(([t, c]) => { const { label, page } = fieldLabel(t);
@@ -554,10 +557,10 @@ async function notifyAllPost(request, env, user) {
       return { label: label.replace(/^Event \d+ · /, ''), page, bits, link: base + '/#q=' + encodeURIComponent(t) + '&v=resp' }; });
     out.push({ name, to, items: items.map(i => i.label + ' — ' + i.bits) });
     if (p.send && to && env.RESEND_API_KEY) {
-      const lead = intro ? 'Here’s what’s waiting for you:' : 'These are ready for your response on the Lakeville planning portal:';
+      const lead = !items.length ? '' : intro ? 'Here’s what’s waiting for you:' : 'These are ready for your response on the Lakeville planning portal:';
       await sendEmail(env, { to, replyTo: ownerEmails(env)[0], subject: subj || `${items.length === 1 ? '1 item is' : items.length + ' items are'} ready for your response`,
-        html: emailShell(`<p>${greet ? esc(greet) : 'Hi ' + esc(first) + ','}</p>${intro ? paras(intro) : ''}<p>${lead}</p>`, items.map(i => `<a href="${esc(i.link)}" style="color:#4f46e5;font-weight:600">${esc(i.label)}</a>${i.page ? ' <span style="color:#6b7280">(' + esc(i.page) + ')</span>' : ''}<br><span style="color:#6b7280;font-size:13px">${esc(i.bits)}</span>`), 'Open the planning portal', base + '/', '— Ying, DBY', outro ? paras(outro) : ''),
-        text: `${greet || 'Hi ' + first + ','}\n\n${intro ? intro + '\n\n' : ''}${lead}\n\n${items.map(i => `- ${i.label}: ${i.bits}\n  ${i.link}`).join('\n')}\n\n${outro ? outro + '\n\n' : ''}— Ying, DBY` });
+        html: emailShell(`<p>${greet ? esc(greet) : 'Hi ' + esc(first) + ','}</p>${intro ? paras(intro) : ''}${lead ? `<p>${lead}</p>` : ''}`, items.map(i => `<a href="${esc(i.link)}" style="color:#4f46e5;font-weight:600">${esc(i.label)}</a>${i.page ? ' <span style="color:#6b7280">(' + esc(i.page) + ')</span>' : ''}<br><span style="color:#6b7280;font-size:13px">${esc(i.bits)}</span>`), 'Open the planning portal', base + '/', '— Ying, DBY', outro ? paras(outro) : ''),
+        text: `${greet || 'Hi ' + first + ','}\n\n${intro ? intro + '\n\n' : ''}${lead ? lead + '\n\n' + items.map(i => `- ${i.label}: ${i.bits}\n  ${i.link}`).join('\n') + '\n\n' : ''}${outro ? outro + '\n\n' : ''}— Ying, DBY` });
       for (const t of Object.keys(targets)) await env.DB.prepare('INSERT INTO notify_sent (id,target,to_name,to_email,sent_by,sent_at) VALUES (?,?,?,?,?,?)').bind(crypto.randomUUID(), t, name, to, user.email, nowIso()).run();
     }
   }
